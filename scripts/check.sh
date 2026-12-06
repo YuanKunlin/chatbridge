@@ -13,6 +13,9 @@ if ! "$PY" -c "import pytest" >/dev/null 2>&1; then
   exit 1
 fi
 
+echo "== export-only CLI =="
+"$PY" "$ROOT/chatbridge/export_history.py" --help >/dev/null
+
 echo "== engine tests =="
 PYTHONPATH="$ROOT/engine/src" "$PY" -m pytest -q "$ROOT/engine/tests"
 

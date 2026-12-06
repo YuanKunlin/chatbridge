@@ -1,0 +1,5 @@
+cryptography>=41
+zstandard>=0.21
+
+# Windows 上解密 QQ NT 数据库需要（按需安装）：
+# sqlcipher3-binary>=0.5
