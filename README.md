@@ -1,14 +1,102 @@
-# ChatBridge · 个人信息记忆检索
+# ChatBridge · 把微信/QQ 历史变成 Agent 的用户记忆
 
-把**本地文件、微信、QQ、邮箱**统一成一种可检索单元，提供：
+ChatBridge 把本地 **微信 / QQ 聊天历史**（以及文件、邮箱）转换为 Agent 可检索的统一记忆。
 
-- 文件/文档内容搜索（SQLite FTS5 + 向量语义）
-- 微信 / QQ / 邮箱历史导入（适配器）
-- 统一 spool + `chat-md/1` 契约
-- Web 搜索 UI、filter/facet、结果上下文链接
-- Hub 控制台：数据源状态、manifest 合并、适配器更新
+它让 Agent 不只看当前会话，还能从长期聊天记录中：
 
-> 本仓库只包含代码、契约和**合成样例**；不含真实聊天记录、数据库、模型权重。
+- **了解/总结用户习惯**：作息、消费、学习/工作节奏、反复出现的安排与偏好
+- **查找对应历史**：某件事什么时候发生、和谁提过、前后怎么决定
+- **发现爱好与兴趣**：游戏、球队、技术栈、音乐、旅行、常去的店
+- **还原时间线**：把散落在不同群/私聊里的同一主题串起来
+- **补充文件与邮件上下文**：聊天里提到的文档、账单、项目资料
+
+> 聊天记录来自本机导入/解码，**只读、默认不上传**；这不是实时监听或自动回复工具。
+
+## 为什么这是 Agent 的能力扩展
+
+普通 Agent 的记忆通常只有：
+
+```
+当前会话 + 少量手动保存的偏好
+```
+
+ChatBridge 补上的是：
+
+```
+微信/QQ 长期历史
+  → 统一消息格式（谁是发送者、什么时间、哪个群/私聊、图片 OCR）
+  → 文件/邮箱
+  → 本地混合检索（FTS5 + 向量 + RRF + 可选精排）
+  → Agent 按需查询、验证、总结
+```
+
+因此 Agent 可以回答/处理：
+
+| 场景 | Agent 可以做什么 |
+|---|---|
+| 用户习惯 | 从长期消息里找“几点活跃、常点什么外卖、最近在忙什么” |
+| 偏好与决策 | 找“之前讨论过的方案、最后为什么选它” |
+| 兴趣爱好 | 找反复出现的游戏/球队/器材/旅行目的地 |
+| 人际关系与群聊 | 找“在哪个群、和谁、什么时候说过” |
+| 历史事实 | 精确查某句话、某个链接、某张图片的上下文 |
+| 文件/账单 | 把聊天提到的文件与本地文件、邮件串起来 |
+
+> ChatBridge 返回的是**可验证的片段和路径**；总结由 Agent 在读取片段后完成，避免把检索结果直接当成事实。
+
+## 微信/QQ 历史转化（核心）
+
+```
+微信本地库 / QQ NT 数据库
+        ↓  只读导出
+chatbridge/adapters/{wechat,qq}
+        ↓  统一 chat-md/1
+D:\aimem-spool\  （或任意 spool 目录）
+        ↓  manifest + 增量导入
+engine/aimem  （FTS5 + 向量 + RRF）
+        ↓
+Agent / Web UI 查询
+```
+
+### 微信
+
+- 本地 SQLCipher 库、图片 `.dat`、WXGF/OCR
+- 按账号/群/私聊归一化，保留发送者、时间、消息类型
+- 图片文字可作为 caption 参与检索
+- 缺图片 key 时保留占位，不阻塞文本历史
+
+### QQ
+
+- `qqcli` 读取私聊；现有解码器补群聊与昵称
+- 统一消息 ID/时间/发送者，重复导出幂等
+- 缺少 `NTQQ_DB_KEY` 时可用旧快照兜底
+- 有“本次导出明显缩水”保护，避免坏刷新覆盖好历史
+
+### 统一契约
+
+- `chatbridge/core/CONTRACT.md`：spool + manifest + `chat-md/1`
+- 增量导入；只有 `complete=true` 的完整导出才允许清理旧 scope
+- 所有来源共用同一个搜索内核，Agent 不需要分别接微信/QQ
+
+## Agent 怎么用
+
+启动搜索服务后，Agent 只需要查统一 API：
+
+```bash
+# 查微信/QQ 历史
+GET /api/search?q=我上次说想买的相机&source=wechat&limit=5
+GET /api/search?q=最近反复提到的球队&source=qq&limit=5
+
+# 查文件/邮件
+GET /api/search?q=房租 发票&source=fs&limit=5
+GET /api/search?q=GitHub 账单&source=email&limit=5
+```
+
+推荐 Agent 流程：
+
+1. 用自然语言查历史/习惯/爱好
+2. 拿回路径、时间、发送者、片段
+3. 需要时读取上下文
+4. 基于证据总结，而不是凭检索分数猜
 
 ## 目录
 
@@ -29,24 +117,24 @@ engine/                     # 搜索内核 aimem
 launcher/                   # Windows 本地启动器
 ```
 
-## 快速开始（Linux/macOS）
+## 快速开始
 
 ```bash
 cd engine
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .
 pip install -r ../chatbridge/requirements.txt
-python -m aimem.cli init --db a.db --store a.vectors
-python -m aimem.cli serve --db a.db --store a.vectors --port 8765
+
+python -m aimem.cli --db a.db init
+python -m aimem.cli --db a.db serve --port 8765
 ```
 
-导入合成样例：
+导入合成样例并校验契约：
 
 ```bash
 cd chatbridge
 python3 core/validate_spool.py spool-dev/sample --strict
 python3 core/merge_manifest.py spool-dev/sample
-python -m aimem.cli serve --db ../a.db --store ../a.vectors --watch spool-dev/sample
 ```
 
 Hub：
@@ -56,17 +144,12 @@ cd chatbridge
 python -m hub web --spool spool-dev/sample --port 8766
 ```
 
-## 数据契约
-
-- spool / manifest：`chatbridge/core/CONTRACT.md`
-- 会话 Markdown：`chat-md/1`
-- 校验：`python3 chatbridge/core/validate_spool.py <spool> --strict`
-
-## 隐私
+## 隐私与边界
 
 - 适配器只读本机数据；搜索全部本地。
 - 仓库不包含真实账号、聊天库、图片或模型。
 - 微信/QQ 解码涉及本地客户端，请自行确认合规与账号风险。
+- 主要价值是“历史记忆与检索”；实时收发、自动回复不在当前实现内。
 
 ## 状态
 
@@ -75,9 +158,9 @@ python -m hub web --spool spool-dev/sample --port 8766
 - 微信图片 key 依赖 Windows 进程内存；缺失时图片为占位。
 - QQ 群聊/昵称依赖现有解码器与快照；需要 `NTQQ_DB_KEY` 时才能补全。
 - 搜索暂无“无证据/低置信”阈值。
-- macOS 可移植性分析见 `docs/macos-port-analysis.md`（如存在）。
+- macOS 可移植性分析见 `docs/macos-port-analysis.md`。
 
-搜索测试：`cd engine && pytest -q`。
+测试：`./scripts/check.sh`。
 
 ## 开发与提交
 
